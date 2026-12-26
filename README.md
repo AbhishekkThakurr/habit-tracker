@@ -8,7 +8,11 @@ no database to set up.
 ## Features
 
 - Add habits with a category (health, study, ...) and a frequency (daily/weekly)
-- List all habits in a clean table
+- List all habits in a clean table, with current and best streaks
+- Mark a habit done for today (or a past date) — marking twice is safe
+- Current and best streaks: daily habits count consecutive days, weekly
+  habits count consecutive weeks (a streak stays alive until the current
+  day/week ends)
 - Duplicate habit names are rejected, input is validated
 - Data persists between runs in `habits.json`
 
@@ -22,8 +26,13 @@ python3 habit_tracker.py add "Morning workout" --category health
 python3 habit_tracker.py add "Read 20 pages" --category study
 python3 habit_tracker.py add "Weekly review" --category planning --frequency weekly
 
-# List habits
+# Mark a habit done (today, or a past date you forgot to log)
+python3 habit_tracker.py done "Morning workout"
+python3 habit_tracker.py done "Morning workout" --date 2026-12-25
+
+# List habits, or just the streaks
 python3 habit_tracker.py list
+python3 habit_tracker.py streaks
 
 # Use a different data file
 python3 habit_tracker.py --file my_habits.json list
@@ -32,11 +41,15 @@ python3 habit_tracker.py --file my_habits.json list
 Example output:
 
 ```text
-#   Habit                       Category      Frequency Since
---------------------------------------------------------------------
-1   Morning workout             health        daily     2026-12-25
-2   Read 20 pages               study         daily     2026-12-25
-3   Weekly review               planning      weekly    2026-12-25
+Marked done: Morning workout on 2026-12-26. Current streak: 3 day(s), best: 3.
+
+#   Habit                       Category      Frequency Streak  Best  Since
+----------------------------------------------------------------------------------
+1   Morning workout             health        daily     3       3     2026-12-24
+2   Read 20 pages               study         daily     0       0     2026-12-24
+3   Weekly review               planning      weekly    1       1     2026-12-24
+
+Morning workout: current streak 3 days, best 3, 3 completion(s), done today
 ```
 
 ## Run the tests
@@ -56,7 +69,7 @@ habits.json               Your data (created on first add, not committed)
 ## 7-day build plan
 
 - [x] Day 1: Core `Habit` model, JSON storage, `add` and `list` commands, unit tests
-- [ ] Day 2: Mark a habit done for today and calculate current/best streaks
+- [x] Day 2: Mark a habit done for today and calculate current/best streaks
 - [ ] Day 3: Edit and delete habits, search by name or category
 - [ ] Day 4: Weekly report — completion rate per habit and overall stats
 - [ ] Day 5: "Due today" view and category filter for the list
