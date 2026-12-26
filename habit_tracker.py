@@ -2,7 +2,8 @@
 """Habit Tracker - a small command-line habit tracker.
 
 Day 1: core Habit model, JSON storage, and add/list commands.
-Later days add streaks, editing, reports, reminders and CSV export
+Day 2: mark a habit done and calculate current/best streaks.
+Later days add editing, reports, reminders and CSV export
 (see the 7-day build plan in README.md).
 """
 
@@ -10,7 +11,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 DEFAULT_DATA_FILE = Path("habits.json")
@@ -38,6 +39,14 @@ class Habit:
             raise ValueError(
                 f"Frequency must be one of {VALID_FREQUENCIES}, got '{self.frequency}'."
             )
+        # Normalise completions: valid ISO dates, de-duplicated, sorted.
+        parsed = set()
+        for item in self.completions:
+            try:
+                parsed.add(date.fromisoformat(str(item)).isoformat())
+            except ValueError:
+                raise ValueError(f"Invalid completion date: '{item}'. Use YYYY-MM-DD.")
+        self.completions = sorted(parsed)
 
     @classmethod
     def from_dict(cls, data):
@@ -51,6 +60,83 @@ class Habit:
 
     def to_dict(self):
         return asdict(self)
+
+    # --- Day 2: completions and streaks ---------------------------------
+
+    def completion_dates(self):
+        """Sorted list of dates on which the habit was completed."""
+        return [date.fromisoformat(item) for item in self.completions]
+
+    def is_done_on(self, on=None):
+        on = on or date.today()
+        return on.isoformat() in self.completions
+
+    def mark_done(self, on=None):
+        """Mark the habit done on a date (default today).
+
+        Returns True if this is a new completion, False if it was
+        already marked done for that date.
+        """
+        on = on or date.today()
+        if on.isoformat() in self.completions:
+            return False
+        self.completions.append(on.isoformat())
+        self.completions.sort()
+        return True
+
+    def _streak_units(self):
+        """Dates that count as one streak unit.
+
+        Daily habits count each calendar day. Weekly habits count each
+        Monday-to-Sunday week that has at least one completion, so the
+        unit is that week's Monday.
+        """
+        if self.frequency == "weekly":
+            return sorted({d - timedelta(days=d.weekday())
+                           for d in self.completion_dates()})
+        return self.completion_dates()
+
+    @property
+    def _step(self):
+        return timedelta(days=7) if self.frequency == "weekly" else timedelta(days=1)
+
+    def current_streak(self, today=None):
+        """Streak that is still alive today.
+
+        A daily streak stays alive if the habit was done today or
+        yesterday (today is not over yet). A weekly streak stays alive
+        if it was done this week or last week.
+        """
+        today = today or date.today()
+        units = set(self._streak_units())
+        if self.frequency == "weekly":
+            current = today - timedelta(days=today.weekday())
+        else:
+            current = today
+        if current not in units:
+            current -= self._step
+            if current not in units:
+                return 0
+        streak = 0
+        while current in units:
+            streak += 1
+            current -= self._step
+        return streak
+
+    def best_streak(self):
+        """Longest streak the habit has ever had."""
+        units = self._streak_units()
+        if not units:
+            return 0
+        best = run = 1
+        for previous, current in zip(units, units[1:]):
+            run = run + 1 if current - previous == self._step else 1
+            best = max(best, run)
+        return best
+
+    @property
+    def streak_unit(self):
+        return "week" if self.frequency == "weekly" else "day"
 
 
 class HabitStore:
@@ -88,18 +174,53 @@ class HabitStore:
         self.save()
         return habit
 
+    def mark_done(self, name, on=None):
+        """Mark a habit done; returns (habit, newly_marked)."""
+        habit = self.find(name)
+        if habit is None:
+            raise ValueError(f"No habit named '{name.strip()}'.")
+        newly_marked = habit.mark_done(on)
+        if newly_marked:
+            self.save()
+        return habit, newly_marked
+
 
 def format_habits(habits):
     if not habits:
         return "No habits yet. Add one with: python3 habit_tracker.py add \"Read 20 pages\""
-    lines = [f"{'#':<4}{'Habit':<28}{'Category':<14}{'Frequency':<10}Since"]
-    lines.append("-" * 68)
+    lines = [f"{'#':<4}{'Habit':<28}{'Category':<14}{'Frequency':<10}"
+             f"{'Streak':<8}{'Best':<6}Since"]
+    lines.append("-" * 82)
     for index, habit in enumerate(habits, start=1):
         lines.append(
             f"{index:<4}{habit.name:<28}{habit.category:<14}"
-            f"{habit.frequency:<10}{habit.created_on}"
+            f"{habit.frequency:<10}{habit.current_streak():<8}"
+            f"{habit.best_streak():<6}{habit.created_on}"
         )
     return "\n".join(lines)
+
+
+def format_streaks(habits):
+    if not habits:
+        return "No habits yet. Add one with: python3 habit_tracker.py add \"Read 20 pages\""
+    lines = []
+    for habit in habits:
+        current = habit.current_streak()
+        best = habit.best_streak()
+        unit = habit.streak_unit + ("" if current == 1 else "s")
+        done_today = "done today" if habit.is_done_on() else "not done today"
+        lines.append(
+            f"{habit.name}: current streak {current} {unit}, "
+            f"best {best}, {len(habit.completions)} completion(s), {done_today}"
+        )
+    return "\n".join(lines)
+
+
+def parse_date(text):
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Invalid date '{text}'. Use YYYY-MM-DD.")
 
 
 def build_parser():
@@ -118,6 +239,15 @@ def build_parser():
     )
 
     subparsers.add_parser("list", help="List all habits")
+
+    done_parser = subparsers.add_parser("done", help="Mark a habit done")
+    done_parser.add_argument("name", help="Habit name, e.g. 'Morning workout'")
+    done_parser.add_argument(
+        "--date", type=parse_date, default=None,
+        help="Date to mark done, YYYY-MM-DD (default: today)",
+    )
+
+    subparsers.add_parser("streaks", help="Show current and best streaks")
     return parser
 
 
@@ -130,6 +260,17 @@ def main(argv=None):
             print(f"Added habit: {habit.name} ({habit.category}, {habit.frequency})")
         elif args.command == "list":
             print(format_habits(store.habits))
+        elif args.command == "done":
+            habit, newly_marked = store.mark_done(args.name, on=args.date)
+            when = (args.date or date.today()).isoformat()
+            if newly_marked:
+                print(f"Marked done: {habit.name} on {when}. "
+                      f"Current streak: {habit.current_streak()} "
+                      f"{habit.streak_unit}(s), best: {habit.best_streak()}.")
+            else:
+                print(f"'{habit.name}' was already marked done on {when}.")
+        elif args.command == "streaks":
+            print(format_streaks(store.habits))
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
