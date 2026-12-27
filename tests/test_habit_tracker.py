@@ -1,4 +1,4 @@
-"""Tests for the Habit Tracker (Days 1-2). Run: python3 -m unittest discover -s tests"""
+"""Tests for the Habit Tracker (Days 1-3). Run: python3 -m unittest discover -s tests"""
 
 import sys
 import tempfile
@@ -107,6 +107,79 @@ class StreakTest(unittest.TestCase):
     def test_invalid_completion_date_rejected(self):
         with self.assertRaises(ValueError):
             Habit(name="Read", completions=["26-12-2026"])
+
+
+class EditDeleteSearchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "habits.json"
+        self.store = HabitStore(self.path)
+        self.store.add("Morning workout", category="health")
+        self.store.add("Read 20 pages", category="study")
+        self.store.add("Evening walk", category="health")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_edit_renames_and_keeps_history(self):
+        self.store.mark_done("Read 20 pages", on=date(2026, 12, 26))
+        updated = self.store.edit("read 20 pages", new_name="Read 30 pages",
+                                  category="Learning", frequency="weekly")
+        self.assertEqual(updated.name, "Read 30 pages")
+        self.assertEqual(updated.category, "learning")
+        self.assertEqual(updated.frequency, "weekly")
+        self.assertEqual(updated.completions, ["2026-12-26"])
+        reloaded = HabitStore(self.path)
+        self.assertIsNotNone(reloaded.find("Read 30 pages"))
+        self.assertIsNone(reloaded.find("Read 20 pages"))
+
+    def test_edit_only_one_field_leaves_the_rest(self):
+        updated = self.store.edit("Morning workout", category="fitness")
+        self.assertEqual(updated.name, "Morning workout")
+        self.assertEqual(updated.category, "fitness")
+        self.assertEqual(updated.frequency, "daily")
+
+    def test_edit_to_an_existing_name_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.edit("Evening walk", new_name="morning workout")
+
+    def test_edit_with_no_changes_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.edit("Morning workout")
+
+    def test_edit_unknown_habit_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.edit("No such habit", category="health")
+
+    def test_delete_removes_and_persists(self):
+        removed = self.store.delete("evening walk")
+        self.assertEqual(removed.name, "Evening walk")
+        self.assertEqual([h.name for h in HabitStore(self.path).habits],
+                         ["Morning workout", "Read 20 pages"])
+
+    def test_delete_unknown_habit_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.delete("No such habit")
+
+    def test_search_by_partial_name_case_insensitively(self):
+        self.assertEqual([h.name for h in self.store.search(term="READ")],
+                         ["Read 20 pages"])
+
+    def test_search_by_category(self):
+        self.assertEqual(
+            [h.name for h in self.store.search(category="health")],
+            ["Morning workout", "Evening walk"])
+
+    def test_search_name_and_category_must_both_match(self):
+        self.assertEqual(
+            [h.name for h in self.store.search(term="walk",
+                                               category="health")],
+            ["Evening walk"])
+        self.assertEqual(self.store.search(term="walk", category="study"),
+                         [])
+
+    def test_search_with_no_match_returns_empty(self):
+        self.assertEqual(self.store.search(term="swim"), [])
 
 
 if __name__ == "__main__":
