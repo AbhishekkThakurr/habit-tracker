@@ -3,7 +3,8 @@
 
 Day 1: core Habit model, JSON storage, and add/list commands.
 Day 2: mark a habit done and calculate current/best streaks.
-Later days add editing, reports, reminders and CSV export
+Day 3: edit and delete habits, search by name or category.
+Later days add reports, reminders and CSV export
 (see the 7-day build plan in README.md).
 """
 
@@ -184,6 +185,67 @@ class HabitStore:
             self.save()
         return habit, newly_marked
 
+    # --- Day 3: edit, delete and search ---------------------------------
+
+    def edit(self, name, new_name=None, category=None, frequency=None):
+        """Edit a habit's name, category and/or frequency.
+
+        Only the fields passed are changed; the creation date and the
+        completion history are always kept. Renaming to a name another
+        habit already uses (case-insensitive) is rejected, as is an
+        edit that changes nothing.
+        """
+        habit = self.find(name)
+        if habit is None:
+            raise ValueError(f"No habit named '{name.strip()}'.")
+        if new_name is None and category is None and frequency is None:
+            raise ValueError(
+                "Nothing to edit: pass --name, --category or --frequency."
+            )
+        if new_name is not None:
+            clash = self.find(new_name)
+            if clash is not None and clash is not habit:
+                raise ValueError(
+                    f"A habit named '{new_name.strip()}' already exists."
+                )
+        # Rebuild through Habit so every validation rule still applies.
+        updated = Habit(
+            name=habit.name if new_name is None else new_name,
+            category=habit.category if category is None else category,
+            frequency=habit.frequency if frequency is None else frequency,
+            created_on=habit.created_on,
+            completions=list(habit.completions),
+        )
+        self.habits[self.habits.index(habit)] = updated
+        self.save()
+        return updated
+
+    def delete(self, name):
+        """Delete a habit (with its history); returns the removed habit."""
+        habit = self.find(name)
+        if habit is None:
+            raise ValueError(f"No habit named '{name.strip()}'.")
+        self.habits.remove(habit)
+        self.save()
+        return habit
+
+    def search(self, term=None, category=None):
+        """Find habits by partial name and/or category.
+
+        Matching is case-insensitive and partial, so searching for
+        "read" finds "Read 20 pages" and searching category "heal"
+        finds every health habit. With neither argument, all habits
+        are returned. When both are given, a habit must match both.
+        """
+        results = self.habits
+        if term:
+            wanted = term.strip().lower()
+            results = [h for h in results if wanted in h.name.lower()]
+        if category:
+            wanted = category.strip().lower()
+            results = [h for h in results if wanted in h.category]
+        return list(results)
+
 
 def format_habits(habits):
     if not habits:
@@ -248,6 +310,28 @@ def build_parser():
     )
 
     subparsers.add_parser("streaks", help="Show current and best streaks")
+
+    edit_parser = subparsers.add_parser("edit", help="Edit a habit")
+    edit_parser.add_argument("name", help="Current habit name")
+    edit_parser.add_argument("--name", dest="new_name", default=None,
+                             help="New habit name")
+    edit_parser.add_argument("--category", default=None, help="New category")
+    edit_parser.add_argument(
+        "--frequency", default=None, choices=VALID_FREQUENCIES,
+        help="New frequency",
+    )
+
+    delete_parser = subparsers.add_parser("delete", help="Delete a habit")
+    delete_parser.add_argument("name", help="Habit name to delete")
+
+    search_parser = subparsers.add_parser(
+        "search", help="Search habits by name and/or category")
+    search_parser.add_argument(
+        "term", nargs="?", default=None,
+        help="Partial habit name, e.g. 'read'")
+    search_parser.add_argument(
+        "--category", default=None,
+        help="Partial category, e.g. 'health'")
     return parser
 
 
@@ -271,6 +355,26 @@ def main(argv=None):
                 print(f"'{habit.name}' was already marked done on {when}.")
         elif args.command == "streaks":
             print(format_streaks(store.habits))
+        elif args.command == "edit":
+            habit = store.edit(args.name, new_name=args.new_name,
+                               category=args.category,
+                               frequency=args.frequency)
+            print(f"Updated habit: {habit.name} "
+                  f"({habit.category}, {habit.frequency})")
+        elif args.command == "delete":
+            habit = store.delete(args.name)
+            print(f"Deleted habit: {habit.name} "
+                  f"({len(habit.completions)} completion(s) removed)")
+        elif args.command == "search":
+            if not args.term and not args.category:
+                print("Error: give a search term or --category.",
+                      file=sys.stderr)
+                return 1
+            results = store.search(term=args.term, category=args.category)
+            if not results:
+                print("No habits matched your search.")
+            else:
+                print(format_habits(results))
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
