@@ -13,6 +13,9 @@ no database to set up.
 - Current and best streaks: daily habits count consecutive days, weekly
   habits count consecutive weeks (a streak stays alive until the current
   day/week ends)
+- Edit a habit's name, category or frequency (history is kept), and
+  delete habits you no longer track
+- Search habits by partial name and/or category (case-insensitive)
 - Duplicate habit names are rejected, input is validated
 - Data persists between runs in `habits.json`
 
@@ -33,6 +36,16 @@ python3 habit_tracker.py done "Morning workout" --date 2026-12-25
 # List habits, or just the streaks
 python3 habit_tracker.py list
 python3 habit_tracker.py streaks
+
+# Edit a habit (only the fields you pass change), or delete one
+python3 habit_tracker.py edit "Read 20 pages" --name "Read 30 pages"
+python3 habit_tracker.py edit "Morning workout" --category fitness --frequency weekly
+python3 habit_tracker.py delete "Evening walk"
+
+# Search by partial name and/or category
+python3 habit_tracker.py search read
+python3 habit_tracker.py search --category health
+python3 habit_tracker.py search walk --category health
 
 # Use a different data file
 python3 habit_tracker.py --file my_habits.json list
@@ -70,7 +83,7 @@ habits.json               Your data (created on first add, not committed)
 
 - [x] Day 1: Core `Habit` model, JSON storage, `add` and `list` commands, unit tests
 - [x] Day 2: Mark a habit done for today and calculate current/best streaks
-- [ ] Day 3: Edit and delete habits, search by name or category
+- [x] Day 3: Edit and delete habits, search by name or category
 - [ ] Day 4: Weekly report — completion rate per habit and overall stats
 - [ ] Day 5: "Due today" view and category filter for the list
 - [ ] Day 6: Export habits and history to CSV, with a JSON backup command
