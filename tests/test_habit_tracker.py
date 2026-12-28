@@ -1,4 +1,4 @@
-"""Tests for the Habit Tracker (Days 1-3). Run: python3 -m unittest discover -s tests"""
+"""Tests for the Habit Tracker (Days 1-4). Run: python3 -m unittest discover -s tests"""
 
 import sys
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from habit_tracker import Habit, HabitStore
+from habit_tracker import Habit, HabitStore, build_weekly_report
 
 
 class HabitTest(unittest.TestCase):
@@ -180,6 +180,68 @@ class EditDeleteSearchTest(unittest.TestCase):
 
     def test_search_with_no_match_returns_empty(self):
         self.assertEqual(self.store.search(term="swim"), [])
+
+
+class WeeklyReportTest(unittest.TestCase):
+    # Week under test: Mon 2026-12-28 to Sun 2027-01-03.
+    def test_daily_rate_counts_only_days_up_to_today(self):
+        habit = Habit(name="Workout", created_on="2026-12-21", completions=[
+            "2026-12-27",                    # last week: not counted
+            "2026-12-28", "2026-12-30",      # Mon and Wed this week
+        ])
+        stats = habit.weekly_stats(today=date(2026, 12, 30))  # Wednesday
+        self.assertEqual(stats["week_start"], "2026-12-28")
+        self.assertEqual(stats["week_end"], "2027-01-03")
+        self.assertEqual((stats["done"], stats["expected"]), (2, 3))
+        self.assertEqual(stats["rate"], 66.7)
+
+    def test_habit_created_midweek_is_not_expected_before_creation(self):
+        habit = Habit(name="Read", created_on="2026-12-30",
+                      completions=["2026-12-30", "2027-01-01"])
+        stats = habit.weekly_stats(today=date(2027, 1, 1))  # Friday
+        self.assertEqual((stats["done"], stats["expected"]), (2, 3))
+        self.assertEqual(stats["rate"], 66.7)
+
+    def test_weekly_habit_expected_once_per_week(self):
+        done = Habit(name="Review", frequency="weekly",
+                     created_on="2026-12-21",
+                     completions=["2026-12-29", "2026-12-31"])
+        stats = done.weekly_stats(today=date(2027, 1, 1))
+        self.assertEqual((stats["done"], stats["expected"], stats["rate"]),
+                         (1, 1, 100.0))
+        pending = Habit(name="Review", frequency="weekly",
+                        created_on="2026-12-21",
+                        completions=["2026-12-22"])  # last week only
+        stats = pending.weekly_stats(today=date(2027, 1, 1))
+        self.assertEqual((stats["done"], stats["rate"]), (0, 0.0))
+
+    def test_future_completions_do_not_count(self):
+        habit = Habit(name="Read", created_on="2026-12-28",
+                      completions=["2027-01-02"])  # Saturday, after Wed
+        stats = habit.weekly_stats(today=date(2026, 12, 30))
+        self.assertEqual((stats["done"], stats["expected"]), (0, 3))
+
+    def test_overall_report_combines_daily_and_weekly(self):
+        habits = [
+            Habit(name="Workout", created_on="2026-12-21",
+                  completions=["2026-12-28", "2026-12-29"]),
+            Habit(name="Review", frequency="weekly",
+                  created_on="2026-12-21", completions=["2026-12-29"]),
+            Habit(name="Future habit", created_on="2027-01-05"),
+        ]
+        report = build_weekly_report(habits, today=date(2026, 12, 30))
+        self.assertEqual(report["total_habits"], 2)  # future habit excluded
+        self.assertEqual((report["total_done"],
+                          report["total_expected"]), (3, 4))
+        self.assertEqual(report["overall_rate"], 75.0)
+        self.assertEqual(report["total_completions"], 3)
+        self.assertEqual(report["best_habit"], "Review")
+
+    def test_empty_report(self):
+        report = build_weekly_report([], today=date(2026, 12, 30))
+        self.assertEqual(report["habits"], [])
+        self.assertEqual(report["overall_rate"], 0.0)
+        self.assertIsNone(report["best_habit"])
 
 
 if __name__ == "__main__":
