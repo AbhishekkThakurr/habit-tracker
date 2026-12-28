@@ -4,7 +4,8 @@
 Day 1: core Habit model, JSON storage, and add/list commands.
 Day 2: mark a habit done and calculate current/best streaks.
 Day 3: edit and delete habits, search by name or category.
-Later days add reports, reminders and CSV export
+Day 4: weekly report with completion rates and overall stats.
+Later days add reminders and CSV export
 (see the 7-day build plan in README.md).
 """
 
@@ -138,6 +139,50 @@ class Habit:
     @property
     def streak_unit(self):
         return "week" if self.frequency == "weekly" else "day"
+
+    # --- Day 4: weekly report -------------------------------------------
+
+    @property
+    def created_date(self):
+        return date.fromisoformat(self.created_on)
+
+    def weekly_stats(self, today=None):
+        """Completion stats for the Monday-to-Sunday week containing today.
+
+        Only the part of the week up to today counts, and a habit is
+        never expected before the day it was created: a daily habit
+        created on Wednesday is expected 3 times by Friday, not 5.
+        A weekly habit is expected once in the week. Returns None if
+        the habit did not exist yet on the reference date.
+        """
+        today = today or date.today()
+        if self.created_date > today:
+            return None
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
+        first_expected = max(week_start, self.created_date)
+        if self.frequency == "weekly":
+            expected = 1
+            done = 1 if any(week_start <= d <= today
+                            for d in self.completion_dates()) else 0
+        else:
+            expected = (today - first_expected).days + 1
+            done = sum(1 for d in self.completion_dates()
+                       if first_expected <= d <= today)
+        rate = round(100 * done / expected, 1) if expected else 0.0
+        return {
+            "name": self.name,
+            "category": self.category,
+            "frequency": self.frequency,
+            "week_start": week_start.isoformat(),
+            "week_end": week_end.isoformat(),
+            "done": done,
+            "expected": expected,
+            "rate": rate,
+            "current_streak": self.current_streak(today=today),
+            "best_streak": self.best_streak(),
+            "total_completions": len(self.completions),
+        }
 
 
 class HabitStore:
@@ -278,6 +323,64 @@ def format_streaks(habits):
     return "\n".join(lines)
 
 
+def build_weekly_report(habits, today=None):
+    """Weekly report data: per-habit stats plus overall totals.
+
+    Habits created after the reference date are left out. The overall
+    rate is total done units over total expected units, so daily and
+    weekly habits combine fairly (a weekly habit counts once).
+    """
+    today = today or date.today()
+    rows = [stats for habit in habits
+            if (stats := habit.weekly_stats(today=today)) is not None]
+    total_done = sum(row["done"] for row in rows)
+    total_expected = sum(row["expected"] for row in rows)
+    week_start = today - timedelta(days=today.weekday())
+    best = max(rows, key=lambda row: (row["rate"], row["done"]), default=None)
+    return {
+        "week_start": week_start.isoformat(),
+        "week_end": (week_start + timedelta(days=6)).isoformat(),
+        "as_of": today.isoformat(),
+        "habits": rows,
+        "total_habits": len(rows),
+        "total_done": total_done,
+        "total_expected": total_expected,
+        "overall_rate": (round(100 * total_done / total_expected, 1)
+                         if total_expected else 0.0),
+        "total_completions": sum(row["total_completions"] for row in rows),
+        "best_habit": best["name"] if best and best["done"] else None,
+    }
+
+
+def format_weekly_report(report):
+    header = (f"Weekly report: {report['week_start']} to "
+              f"{report['week_end']} (as of {report['as_of']})")
+    if not report["habits"]:
+        return header + "\nNo habits yet. Add one with: " \
+            'python3 habit_tracker.py add "Read 20 pages"'
+    lines = [header, ""]
+    lines.append(f"{'Habit':<28}{'Category':<14}{'Done':<10}"
+                 f"{'Rate':<8}{'Streak':<8}Best")
+    lines.append("-" * 74)
+    for row in report["habits"]:
+        done = f"{row['done']}/{row['expected']}"
+        rate = f"{row['rate']:.1f}%"
+        lines.append(
+            f"{row['name']:<28}{row['category']:<14}{done:<10}"
+            f"{rate:<8}{row['current_streak']:<8}{row['best_streak']}"
+        )
+    lines.append("")
+    lines.append(
+        f"Overall: {report['total_done']}/{report['total_expected']} "
+        f"({report['overall_rate']:.1f}%) across "
+        f"{report['total_habits']} habit(s); "
+        f"{report['total_completions']} completion(s) all time."
+    )
+    if report["best_habit"]:
+        lines.append(f"Most consistent this week: {report['best_habit']}")
+    return "\n".join(lines)
+
+
 def parse_date(text):
     try:
         return date.fromisoformat(text)
@@ -332,6 +435,13 @@ def build_parser():
     search_parser.add_argument(
         "--category", default=None,
         help="Partial category, e.g. 'health'")
+
+    report_parser = subparsers.add_parser(
+        "report", help="Weekly report: completion rates and overall stats")
+    report_parser.add_argument(
+        "--date", type=parse_date, default=None,
+        help="Report the week containing this date, YYYY-MM-DD "
+             "(default: current week)")
     return parser
 
 
@@ -375,6 +485,9 @@ def main(argv=None):
                 print("No habits matched your search.")
             else:
                 print(format_habits(results))
+        elif args.command == "report":
+            print(format_weekly_report(
+                build_weekly_report(store.habits, today=args.date)))
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
