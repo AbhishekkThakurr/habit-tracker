@@ -1,4 +1,4 @@
-"""Tests for the Habit Tracker (Days 1-4). Run: python3 -m unittest discover -s tests"""
+"""Tests for the Habit Tracker (Days 1-5). Run: python3 -m unittest discover -s tests"""
 
 import sys
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from habit_tracker import Habit, HabitStore, build_weekly_report
+from habit_tracker import Habit, HabitStore, build_weekly_report, format_due
 
 
 class HabitTest(unittest.TestCase):
@@ -242,6 +242,80 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertEqual(report["habits"], [])
         self.assertEqual(report["overall_rate"], 0.0)
         self.assertIsNone(report["best_habit"])
+
+
+class DueTodayTest(unittest.TestCase):
+    # Reference day: Wednesday 2026-12-30, week Mon 28 Dec - Sun 3 Jan.
+    TODAY = date(2026, 12, 30)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "habits.json"
+        self.store = HabitStore(self.path)
+        self.store.add("Morning workout", category="health")
+        self.store.add("Read 20 pages", category="study")
+        self.store.add("Weekly review", category="planning",
+                       frequency="weekly")
+        self.store.add("Evening walk", category="health")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_daily_habit_due_until_done_today(self):
+        habit = Habit(name="Workout", created_on="2026-12-28",
+                      completions=["2026-12-29"])
+        self.assertTrue(habit.is_due(today=self.TODAY))
+        habit.mark_done(self.TODAY)
+        self.assertFalse(habit.is_due(today=self.TODAY))
+
+    def test_weekly_habit_due_until_done_this_week(self):
+        habit = Habit(name="Review", frequency="weekly",
+                      created_on="2026-12-21",
+                      completions=["2026-12-22"])  # last week only
+        self.assertTrue(habit.is_due(today=self.TODAY))
+        habit.mark_done(date(2026, 12, 28))  # Monday this week
+        self.assertFalse(habit.is_due(today=self.TODAY))
+
+    def test_habit_created_after_today_is_never_due(self):
+        habit = Habit(name="Future", created_on="2027-01-05")
+        self.assertFalse(habit.is_due(today=self.TODAY))
+
+    def test_due_lists_only_unfinished_habits(self):
+        self.store.mark_done("Morning workout", on=self.TODAY)
+        self.store.mark_done("Weekly review", on=date(2026, 12, 28))
+        self.assertEqual(
+            [h.name for h in self.store.due(today=self.TODAY)],
+            ["Read 20 pages", "Evening walk"])
+
+    def test_category_filter_for_list(self):
+        self.assertEqual(
+            [h.name for h in self.store.filter_by_category("HEALTH")],
+            ["Morning workout", "Evening walk"])
+        self.assertEqual(len(self.store.filter_by_category()), 4)
+        self.assertEqual(self.store.filter_by_category("music"), [])
+
+    def test_due_can_be_filtered_by_category(self):
+        self.store.mark_done("Morning workout", on=self.TODAY)
+        self.assertEqual(
+            [h.name for h in self.store.due(today=self.TODAY,
+                                            category="health")],
+            ["Evening walk"])
+
+    def test_format_due_all_done(self):
+        for habit in self.store.habits:
+            self.store.mark_done(habit.name, on=self.TODAY)
+        text = format_due(self.store.due(today=self.TODAY),
+                          self.store.habits, today=self.TODAY)
+        self.assertIn("All done", text)
+
+    def test_format_due_shows_remaining_count(self):
+        self.store.mark_done("Morning workout", on=self.TODAY)
+        text = format_due(self.store.due(today=self.TODAY),
+                          self.store.habits, today=self.TODAY)
+        self.assertIn("3 of 4 habit(s) still to do today.", text)
+        self.assertIn("Read 20 pages", text)
+        self.assertNotIn("Morning workout", text.split("still to do")[0]
+                         .splitlines()[-1])
 
 
 if __name__ == "__main__":
