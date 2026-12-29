@@ -19,6 +19,10 @@ no database to set up.
 - Weekly report: completion rate per habit for the current
   Monday-to-Sunday week, plus overall stats and the most consistent
   habit (a habit is never expected before the day it was created)
+- "Due today" view: what still needs doing (a weekly habit is due
+  until it is done once this week), with an all-done message when
+  everything is complete
+- Filter the list (and the due view) by category
 - Duplicate habit names are rejected, input is validated
 - Data persists between runs in `habits.json`
 
@@ -36,9 +40,15 @@ python3 habit_tracker.py add "Weekly review" --category planning --frequency wee
 python3 habit_tracker.py done "Morning workout"
 python3 habit_tracker.py done "Morning workout" --date 2026-12-25
 
-# List habits, or just the streaks
+# List habits (optionally one category), or just the streaks
 python3 habit_tracker.py list
+python3 habit_tracker.py list --category health
 python3 habit_tracker.py streaks
+
+# What is still due today (optionally one category, or a past date)
+python3 habit_tracker.py due
+python3 habit_tracker.py due --category study
+python3 habit_tracker.py due --date 2026-12-28
 
 # Edit a habit (only the fields you pass change), or delete one
 python3 habit_tracker.py edit "Read 20 pages" --name "Read 30 pages"
@@ -81,6 +91,15 @@ Weekly review               planning      1/1       100.0%  1       1
 
 Overall: 6/7 (85.7%) across 3 habit(s); 9 completion(s) all time.
 Most consistent this week: Read 20 pages
+
+Due today (2026-12-29):
+
+#   Habit                       Category      Frequency Streak  Best
+----------------------------------------------------------------------
+1   Read 20 pages               study         daily     0       0
+2   Weekly review               planning      weekly    0       0
+
+2 of 3 habit(s) still to do today.
 ```
 
 ## Run the tests
@@ -103,6 +122,6 @@ habits.json               Your data (created on first add, not committed)
 - [x] Day 2: Mark a habit done for today and calculate current/best streaks
 - [x] Day 3: Edit and delete habits, search by name or category
 - [x] Day 4: Weekly report — completion rate per habit and overall stats
-- [ ] Day 5: "Due today" view and category filter for the list
+- [x] Day 5: "Due today" view and category filter for the list
 - [ ] Day 6: Export habits and history to CSV, with a JSON backup command
 - [ ] Day 7: Final polish, sample data, complete README and full test pass
