@@ -5,7 +5,8 @@ Day 1: core Habit model, JSON storage, and add/list commands.
 Day 2: mark a habit done and calculate current/best streaks.
 Day 3: edit and delete habits, search by name or category.
 Day 4: weekly report with completion rates and overall stats.
-Later days add reminders and CSV export
+Day 5: "due today" view and a category filter for the list.
+Later days add CSV export
 (see the 7-day build plan in README.md).
 """
 
@@ -184,6 +185,25 @@ class Habit:
             "total_completions": len(self.completions),
         }
 
+    # --- Day 5: due today ------------------------------------------------
+
+    def is_due(self, today=None):
+        """True if the habit still needs doing today.
+
+        A daily habit is due until it is marked done today. A weekly
+        habit is due until it has been done once in the current
+        Monday-to-Sunday week. A habit created after today (for
+        example when checking a past date) is never due.
+        """
+        today = today or date.today()
+        if self.created_date > today:
+            return False
+        if self.frequency == "weekly":
+            week_start = today - timedelta(days=today.weekday())
+            return not any(week_start <= d <= today
+                           for d in self.completion_dates())
+        return not self.is_done_on(today)
+
 
 class HabitStore:
     """Loads and saves habits as JSON in a single file."""
@@ -291,6 +311,26 @@ class HabitStore:
             results = [h for h in results if wanted in h.category]
         return list(results)
 
+    # --- Day 5: category filter and due today ---------------------------
+
+    def filter_by_category(self, category=None):
+        """Habits in one category (case-insensitive, partial match).
+
+        With no category, every habit is returned, so this doubles as
+        the plain list. Partial matching matches `search`: filtering
+        by "heal" finds the health habits.
+        """
+        if not category:
+            return list(self.habits)
+        wanted = category.strip().lower()
+        return [h for h in self.habits if wanted in h.category]
+
+    def due(self, today=None, category=None):
+        """Habits still due today, optionally within one category."""
+        today = today or date.today()
+        return [h for h in self.filter_by_category(category)
+                if h.is_due(today=today)]
+
 
 def format_habits(habits):
     if not habits:
@@ -381,6 +421,39 @@ def format_weekly_report(report):
     return "\n".join(lines)
 
 
+def format_due(due_habits, all_habits, today=None):
+    """Render the "due today" view.
+
+    `due_habits` is what still needs doing; `all_habits` is everything
+    being tracked (after any category filter), used for the summary
+    line. Habits created after `today` do not count either way.
+    """
+    today = today or date.today()
+    tracked = [h for h in all_habits if h.created_date <= today]
+    header = f"Due today ({today.isoformat()}):"
+    if not tracked:
+        return header + "\nNo habits yet. Add one with: " \
+            'python3 habit_tracker.py add "Read 20 pages"'
+    if not due_habits:
+        return (header + f"\nAll done - every one of your "
+                f"{len(tracked)} habit(s) is complete for today. "
+                f"Nice work!")
+    lines = [header, ""]
+    lines.append(f"{'#':<4}{'Habit':<28}{'Category':<14}{'Frequency':<10}"
+                 f"{'Streak':<8}Best")
+    lines.append("-" * 70)
+    for index, habit in enumerate(due_habits, start=1):
+        lines.append(
+            f"{index:<4}{habit.name:<28}{habit.category:<14}"
+            f"{habit.frequency:<10}{habit.current_streak(today=today):<8}"
+            f"{habit.best_streak()}"
+        )
+    lines.append("")
+    lines.append(f"{len(due_habits)} of {len(tracked)} habit(s) "
+                 f"still to do today.")
+    return "\n".join(lines)
+
+
 def parse_date(text):
     try:
         return date.fromisoformat(text)
@@ -403,7 +476,10 @@ def build_parser():
         help="How often the habit should be done",
     )
 
-    subparsers.add_parser("list", help="List all habits")
+    list_parser = subparsers.add_parser("list", help="List all habits")
+    list_parser.add_argument(
+        "--category", default=None,
+        help="Only list habits in this category, e.g. 'health'")
 
     done_parser = subparsers.add_parser("done", help="Mark a habit done")
     done_parser.add_argument("name", help="Habit name, e.g. 'Morning workout'")
@@ -442,6 +518,16 @@ def build_parser():
         "--date", type=parse_date, default=None,
         help="Report the week containing this date, YYYY-MM-DD "
              "(default: current week)")
+
+    due_parser = subparsers.add_parser(
+        "due", help="Show habits still due today")
+    due_parser.add_argument(
+        "--category", default=None,
+        help="Only show due habits in this category, e.g. 'health'")
+    due_parser.add_argument(
+        "--date", type=parse_date, default=None,
+        help="Check what was due on this date, YYYY-MM-DD "
+             "(default: today)")
     return parser
 
 
@@ -453,7 +539,11 @@ def main(argv=None):
             habit = store.add(args.name, category=args.category, frequency=args.frequency)
             print(f"Added habit: {habit.name} ({habit.category}, {habit.frequency})")
         elif args.command == "list":
-            print(format_habits(store.habits))
+            habits = store.filter_by_category(args.category)
+            if args.category and not habits:
+                print(f"No habits in category '{args.category.strip()}'.")
+            else:
+                print(format_habits(habits))
         elif args.command == "done":
             habit, newly_marked = store.mark_done(args.name, on=args.date)
             when = (args.date or date.today()).isoformat()
@@ -488,6 +578,11 @@ def main(argv=None):
         elif args.command == "report":
             print(format_weekly_report(
                 build_weekly_report(store.habits, today=args.date)))
+        elif args.command == "due":
+            print(format_due(
+                store.due(today=args.date, category=args.category),
+                store.filter_by_category(args.category),
+                today=args.date))
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
