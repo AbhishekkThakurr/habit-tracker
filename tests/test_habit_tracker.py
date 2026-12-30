@@ -1,5 +1,7 @@
-"""Tests for the Habit Tracker (Days 1-5). Run: python3 -m unittest discover -s tests"""
+"""Tests for the Habit Tracker (Days 1-6). Run: python3 -m unittest discover -s tests"""
 
+import csv
+import json
 import sys
 import tempfile
 import unittest
@@ -316,6 +318,96 @@ class DueTodayTest(unittest.TestCase):
         self.assertIn("Read 20 pages", text)
         self.assertNotIn("Morning workout", text.split("still to do")[0]
                          .splitlines()[-1])
+
+
+class ExportBackupTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.store = HabitStore(self.dir / "habits.json")
+        self.store.add("Morning workout", category="health")
+        self.store.add("Read, then sleep", category="study")
+        self.store.mark_done("Morning workout", on=date(2026, 12, 29))
+        self.store.mark_done("Morning workout", on=date(2026, 12, 30))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read_csv(self, path):
+        with path.open(newline="", encoding="utf-8") as handle:
+            return list(csv.reader(handle))
+
+    def test_export_summary_one_row_per_habit(self):
+        out = self.dir / "export.csv"
+        self.assertEqual(self.store.export_csv(out), 2)
+        rows = self.read_csv(out)
+        self.assertEqual(rows[0], ["name", "category", "frequency",
+                                   "created_on", "total_completions",
+                                   "current_streak", "best_streak",
+                                   "last_completed"])
+        workout, reading = rows[1], rows[2]
+        self.assertEqual(workout[0], "Morning workout")
+        self.assertEqual(workout[4], "2")          # total completions
+        self.assertEqual(workout[7], "2026-12-30")  # last completed
+        # A comma in the name survives the CSV round-trip.
+        self.assertEqual(reading[0], "Read, then sleep")
+        self.assertEqual(reading[4], "0")
+        self.assertEqual(reading[7], "")
+
+    def test_export_history_one_row_per_completion(self):
+        out = self.dir / "history.csv"
+        self.assertEqual(self.store.export_csv(out, history=True), 2)
+        rows = self.read_csv(out)
+        self.assertEqual(rows[0], ["habit", "category", "frequency",
+                                   "completed_on"])
+        self.assertEqual(rows[1:], [
+            ["Morning workout", "health", "daily", "2026-12-29"],
+            ["Morning workout", "health", "daily", "2026-12-30"],
+        ])  # the never-completed habit has no history rows
+
+    def test_export_creates_parent_folders(self):
+        out = self.dir / "exports" / "2026" / "habits.csv"
+        self.store.export_csv(out)
+        self.assertTrue(out.exists())
+
+    def test_export_and_backup_refuse_to_clobber_data_file(self):
+        with self.assertRaises(ValueError):
+            self.store.export_csv(self.dir / "habits.json")
+        with self.assertRaises(ValueError):
+            self.store.backup(self.dir / "habits.json", force=True)
+        # The data file is untouched.
+        self.assertEqual(len(HabitStore(self.dir / "habits.json").habits), 2)
+
+    def test_backup_round_trips_through_habit_store(self):
+        out = self.dir / "backup.json"
+        written = self.store.backup(out)
+        self.assertEqual(written, out)
+        restored = HabitStore(out)
+        self.assertEqual([h.name for h in restored.habits],
+                         ["Morning workout", "Read, then sleep"])
+        self.assertEqual(restored.habits[0].completions,
+                         ["2026-12-29", "2026-12-30"])
+        self.assertEqual(json.loads(out.read_text())[0]["category"],
+                         "health")
+
+    def test_backup_refuses_overwrite_without_force(self):
+        out = self.dir / "backup.json"
+        self.store.backup(out)
+        with self.assertRaises(ValueError):
+            self.store.backup(out)
+        self.store.backup(out, force=True)  # must not raise
+
+    def test_backup_default_name_is_dated(self):
+        import os
+        previous = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            written = self.store.backup()
+        finally:
+            os.chdir(previous)
+        self.assertEqual(written.name,
+                         f"habits_backup_{date.today().isoformat()}.json")
+        self.assertTrue((self.dir / written.name).exists())
 
 
 if __name__ == "__main__":
