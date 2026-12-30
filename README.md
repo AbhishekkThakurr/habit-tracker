@@ -23,6 +23,10 @@ no database to set up.
   until it is done once this week), with an all-done message when
   everything is complete
 - Filter the list (and the due view) by category
+- Export to CSV: a per-habit summary, or the full completion history
+  (one row per completion) for spreadsheets
+- JSON backup command (dated file name by default; never overwrites an
+  existing backup unless you pass `--force`)
 - Duplicate habit names are rejected, input is validated
 - Data persists between runs in `habits.json`
 
@@ -64,6 +68,12 @@ python3 habit_tracker.py search walk --category health
 python3 habit_tracker.py report
 python3 habit_tracker.py report --date 2026-12-30
 
+# Export to CSV (summary, or full history), and back up the JSON data
+python3 habit_tracker.py export
+python3 habit_tracker.py export history.csv --history
+python3 habit_tracker.py backup
+python3 habit_tracker.py backup my_backup.json --force
+
 # Use a different data file
 python3 habit_tracker.py --file my_habits.json list
 ```
@@ -100,6 +110,10 @@ Due today (2026-12-29):
 2   Weekly review               planning      weekly    0       0
 
 2 of 3 habit(s) still to do today.
+
+Exported 3 habit(s) to habits_export.csv.
+Exported 9 history row(s) to history.csv.
+Backed up 3 habit(s) to habits_backup_2026-12-30.json.
 ```
 
 ## Run the tests
@@ -123,5 +137,5 @@ habits.json               Your data (created on first add, not committed)
 - [x] Day 3: Edit and delete habits, search by name or category
 - [x] Day 4: Weekly report — completion rate per habit and overall stats
 - [x] Day 5: "Due today" view and category filter for the list
-- [ ] Day 6: Export habits and history to CSV, with a JSON backup command
+- [x] Day 6: Export habits and history to CSV, with a JSON backup command
 - [ ] Day 7: Final polish, sample data, complete README and full test pass
