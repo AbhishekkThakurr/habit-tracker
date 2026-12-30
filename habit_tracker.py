@@ -11,6 +11,7 @@ Later days add CSV export
 """
 
 import argparse
+import csv
 import json
 import sys
 from dataclasses import asdict, dataclass, field
@@ -331,6 +332,71 @@ class HabitStore:
         return [h for h in self.filter_by_category(category)
                 if h.is_due(today=today)]
 
+    # --- Day 6: CSV export and JSON backup ------------------------------
+
+    def _check_output_path(self, path):
+        """Resolve an export/backup target, refusing to clobber the data."""
+        target = Path(path)
+        if target.resolve() == self.path.resolve():
+            raise ValueError(
+                "Output file cannot be the data file itself "
+                f"({self.path}); pick a different name.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def export_csv(self, path, history=False):
+        """Write habits to a CSV file; returns the number of data rows.
+
+        Default: one summary row per habit (streaks, totals, last done).
+        With history=True: one row per completion date, so the full
+        history can be opened in a spreadsheet or imported elsewhere.
+        A habit with no completions has no history rows.
+        """
+        target = self._check_output_path(path)
+        rows = 0
+        with target.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            if history:
+                writer.writerow(["habit", "category", "frequency",
+                                 "completed_on"])
+                for habit in self.habits:
+                    for completed in habit.completions:
+                        writer.writerow([habit.name, habit.category,
+                                         habit.frequency, completed])
+                        rows += 1
+            else:
+                writer.writerow(["name", "category", "frequency",
+                                 "created_on", "total_completions",
+                                 "current_streak", "best_streak",
+                                 "last_completed"])
+                for habit in self.habits:
+                    writer.writerow([
+                        habit.name, habit.category, habit.frequency,
+                        habit.created_on, len(habit.completions),
+                        habit.current_streak(), habit.best_streak(),
+                        habit.completions[-1] if habit.completions else "",
+                    ])
+                    rows += 1
+        return rows
+
+    def backup(self, path=None, force=False):
+        """Write a JSON backup of all habits; returns the file written.
+
+        Default name is habits_backup_YYYY-MM-DD.json (today's date).
+        An existing backup is never overwritten unless force=True, so
+        running backup twice in a day cannot silently lose the first.
+        """
+        if path is None:
+            path = f"habits_backup_{date.today().isoformat()}.json"
+        target = self._check_output_path(path)
+        if target.exists() and not force:
+            raise ValueError(
+                f"'{target}' already exists; pass --force to overwrite it.")
+        data = [habit.to_dict() for habit in self.habits]
+        target.write_text(json.dumps(data, indent=2) + "\n",
+                          encoding="utf-8")
+        return target
+
 
 def format_habits(habits):
     if not habits:
@@ -528,6 +594,24 @@ def build_parser():
         "--date", type=parse_date, default=None,
         help="Check what was due on this date, YYYY-MM-DD "
              "(default: today)")
+
+    export_parser = subparsers.add_parser(
+        "export", help="Export habits to a CSV file")
+    export_parser.add_argument(
+        "output", nargs="?", default="habits_export.csv",
+        help="CSV file to write (default: habits_export.csv)")
+    export_parser.add_argument(
+        "--history", action="store_true",
+        help="One row per completion date instead of a per-habit summary")
+
+    backup_parser = subparsers.add_parser(
+        "backup", help="Back up the JSON data to another file")
+    backup_parser.add_argument(
+        "output", nargs="?", default=None,
+        help="Backup file (default: habits_backup_YYYY-MM-DD.json)")
+    backup_parser.add_argument(
+        "--force", action="store_true",
+        help="Overwrite the backup file if it already exists")
     return parser
 
 
@@ -583,6 +667,13 @@ def main(argv=None):
                 store.due(today=args.date, category=args.category),
                 store.filter_by_category(args.category),
                 today=args.date))
+        elif args.command == "export":
+            rows = store.export_csv(args.output, history=args.history)
+            kind = "history row(s)" if args.history else "habit(s)"
+            print(f"Exported {rows} {kind} to {args.output}.")
+        elif args.command == "backup":
+            written = store.backup(args.output, force=args.force)
+            print(f"Backed up {len(store.habits)} habit(s) to {written}.")
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
