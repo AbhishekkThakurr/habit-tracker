@@ -1,4 +1,4 @@
-"""Tests for the Habit Tracker (Days 1-6). Run: python3 -m unittest discover -s tests"""
+"""Tests for the Habit Tracker (Days 1-7). Run: python3 -m unittest discover -s tests"""
 
 import csv
 import json
@@ -10,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from habit_tracker import Habit, HabitStore, build_weekly_report, format_due
+from habit_tracker import (Habit, HabitStore, build_weekly_report,
+                           format_due, main)
 
 
 class HabitTest(unittest.TestCase):
@@ -254,11 +255,17 @@ class DueTodayTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / "habits.json"
         self.store = HabitStore(self.path)
-        self.store.add("Morning workout", category="health")
-        self.store.add("Read 20 pages", category="study")
+        # Fixed creation dates, well before TODAY, so the tests pass on
+        # any run date (defaulting to the real today broke them once
+        # the calendar moved past the reference day).
+        self.store.add("Morning workout", category="health",
+                       created_on="2026-12-21")
+        self.store.add("Read 20 pages", category="study",
+                       created_on="2026-12-21")
         self.store.add("Weekly review", category="planning",
-                       frequency="weekly")
-        self.store.add("Evening walk", category="health")
+                       frequency="weekly", created_on="2026-12-21")
+        self.store.add("Evening walk", category="health",
+                       created_on="2026-12-21")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -408,6 +415,93 @@ class ExportBackupTest(unittest.TestCase):
         self.assertEqual(written.name,
                          f"habits_backup_{date.today().isoformat()}.json")
         self.assertTrue((self.dir / written.name).exists())
+
+
+class SampleDataTest(unittest.TestCase):
+    # Thursday 2026-12-31; its week starts Monday 2026-12-28.
+    TODAY = date(2026, 12, 31)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "habits.json"
+        self.store = HabitStore(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_seed_adds_five_habits_with_live_streaks(self):
+        added = self.store.seed_sample_data(today=self.TODAY)
+        self.assertEqual(len(added), 5)
+        workout = self.store.find("Morning workout")
+        self.assertEqual(workout.current_streak(today=self.TODAY), 3)
+        self.assertEqual(workout.best_streak(), 3)
+        reading = self.store.find("Read 20 pages")
+        self.assertEqual(reading.current_streak(today=self.TODAY), 5)
+        review = self.store.find("Weekly review")
+        self.assertEqual(review.current_streak(today=self.TODAY), 2)
+        # The walk and the new meditation habit are due; the rest are not.
+        self.assertEqual(
+            [h.name for h in self.store.due(today=self.TODAY)],
+            ["Evening walk", "Meditate 10 minutes"])
+        # Everything persisted.
+        self.assertEqual(len(HabitStore(self.path).habits), 5)
+
+    def test_seed_is_idempotent(self):
+        self.store.seed_sample_data(today=self.TODAY)
+        self.assertEqual(self.store.seed_sample_data(today=self.TODAY), [])
+        self.assertEqual(len(self.store.habits), 5)
+
+    def test_seed_never_overwrites_an_existing_habit(self):
+        self.store.add("Morning workout", category="fitness")
+        added = self.store.seed_sample_data(today=self.TODAY)
+        self.assertEqual(len(added), 4)
+        mine = self.store.find("Morning workout")
+        self.assertEqual(mine.category, "fitness")
+        self.assertEqual(mine.completions, [])
+
+    def test_sample_command_via_cli(self):
+        self.assertEqual(main(["--file", str(self.path), "sample"]), 0)
+        self.assertEqual(len(HabitStore(self.path).habits), 5)
+        # A second run adds nothing and still succeeds.
+        self.assertEqual(main(["--file", str(self.path), "sample"]), 0)
+        self.assertEqual(len(HabitStore(self.path).habits), 5)
+
+
+class PolishTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "habits.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_invalid_creation_date_rejected(self):
+        with self.assertRaises(ValueError):
+            Habit(name="Read", created_on="31-12-2026")
+
+    def test_add_can_backdate_creation(self):
+        store = HabitStore(self.path)
+        habit = store.add("Read", created_on=date(2026, 12, 1))
+        self.assertEqual(habit.created_on, "2026-12-01")
+        self.assertEqual(HabitStore(self.path).habits[0].created_on,
+                         "2026-12-01")
+
+    def test_corrupt_json_gives_a_friendly_error(self):
+        self.path.write_text("{not json", encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            HabitStore(self.path)
+        self.assertIn("not valid JSON", str(caught.exception))
+        # And the CLI reports it instead of crashing with a traceback.
+        self.assertEqual(main(["--file", str(self.path), "list"]), 1)
+
+    def test_wrong_json_shape_rejected(self):
+        self.path.write_text('{"name": "Read"}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            HabitStore(self.path)
+        self.path.write_text('[{"category": "study"}]', encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            HabitStore(self.path)
+        self.assertIn("damaged", str(caught.exception))
 
 
 if __name__ == "__main__":
