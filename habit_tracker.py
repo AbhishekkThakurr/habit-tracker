@@ -6,8 +6,9 @@ Day 2: mark a habit done and calculate current/best streaks.
 Day 3: edit and delete habits, search by name or category.
 Day 4: weekly report with completion rates and overall stats.
 Day 5: "due today" view and a category filter for the list.
-Later days add CSV export
-(see the 7-day build plan in README.md).
+Day 6: CSV export (summary and history) and a JSON backup command.
+Day 7: sample data to explore with, friendlier errors for a damaged
+data file, and a full test pass (see the 7-day build plan in README.md).
 """
 
 import argparse
@@ -42,6 +43,12 @@ class Habit:
         if self.frequency not in VALID_FREQUENCIES:
             raise ValueError(
                 f"Frequency must be one of {VALID_FREQUENCIES}, got '{self.frequency}'."
+            )
+        try:
+            self.created_on = date.fromisoformat(str(self.created_on)).isoformat()
+        except ValueError:
+            raise ValueError(
+                f"Invalid creation date: '{self.created_on}'. Use YYYY-MM-DD."
             )
         # Normalise completions: valid ISO dates, de-duplicated, sorted.
         parsed = set()
@@ -219,7 +226,27 @@ class HabitStore:
         text = self.path.read_text(encoding="utf-8").strip()
         if not text:
             return []
-        return [Habit.from_dict(item) for item in json.loads(text)]
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"'{self.path}' is not valid JSON ({error.msg} at line "
+                f"{error.lineno}). Fix it, restore a backup, or move it "
+                "aside and start again."
+            )
+        if not isinstance(data, list) or not all(
+                isinstance(item, dict) for item in data):
+            raise ValueError(
+                f"'{self.path}' should contain a JSON list of habits. "
+                "Fix it, restore a backup, or move it aside."
+            )
+        try:
+            return [Habit.from_dict(item) for item in data]
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(
+                f"A habit in '{self.path}' is damaged: {error} "
+                "Fix it, restore a backup, or move the file aside."
+            )
 
     def save(self):
         data = [habit.to_dict() for habit in self.habits]
@@ -233,10 +260,14 @@ class HabitStore:
                 return habit
         return None
 
-    def add(self, name, category="general", frequency="daily"):
+    def add(self, name, category="general", frequency="daily",
+            created_on=None):
         if self.find(name) is not None:
             raise ValueError(f"A habit named '{name.strip()}' already exists.")
-        habit = Habit(name=name, category=category, frequency=frequency)
+        habit = Habit(name=name, category=category, frequency=frequency,
+                      created_on=(created_on.isoformat()
+                                  if isinstance(created_on, date)
+                                  else created_on or date.today().isoformat()))
         self.habits.append(habit)
         self.save()
         return habit
@@ -331,6 +362,53 @@ class HabitStore:
         today = today or date.today()
         return [h for h in self.filter_by_category(category)
                 if h.is_due(today=today)]
+
+    # --- Day 7: sample data ---------------------------------------------
+
+    def seed_sample_data(self, today=None):
+        """Add sample habits so a new user can explore every command.
+
+        Completion dates are built relative to today, so the streaks,
+        weekly report and due view always look alive whenever this is
+        run. Habits that already exist (by name) are left untouched,
+        so running it twice changes nothing. Returns the habits added.
+        """
+        today = today or date.today()
+        monday = today - timedelta(days=today.weekday())
+
+        def days_ago(*offsets):
+            return [(today - timedelta(days=offset)).isoformat()
+                    for offset in offsets]
+
+        samples = [
+            # A 3-day current streak (today done), best also 3.
+            Habit(name="Morning workout", category="health",
+                  created_on=days_ago(13)[0],
+                  completions=days_ago(6, 5, 4, 2, 1, 0)),
+            # A perfect 5-day streak.
+            Habit(name="Read 20 pages", category="study",
+                  created_on=days_ago(9)[0],
+                  completions=days_ago(4, 3, 2, 1, 0)),
+            # Done two days ago, so it shows up as due today.
+            Habit(name="Evening walk", category="health",
+                  created_on=days_ago(11)[0],
+                  completions=days_ago(5, 3, 1)),
+            # Weekly habit done last week and this week: streak of 2.
+            Habit(name="Weekly review", category="planning",
+                  frequency="weekly",
+                  created_on=(monday - timedelta(days=14)).isoformat(),
+                  completions=[(monday - timedelta(days=7)).isoformat(),
+                               monday.isoformat()]),
+            # Brand new, never completed yet.
+            Habit(name="Meditate 10 minutes", category="mind",
+                  created_on=today.isoformat()),
+        ]
+        added = [habit for habit in samples
+                 if self.find(habit.name) is None]
+        if added:
+            self.habits.extend(added)
+            self.save()
+        return added
 
     # --- Day 6: CSV export and JSON backup ------------------------------
 
@@ -541,6 +619,10 @@ def build_parser():
         "--frequency", default="daily", choices=VALID_FREQUENCIES,
         help="How often the habit should be done",
     )
+    add_parser.add_argument(
+        "--created-on", type=parse_date, default=None,
+        help="Date the habit started, YYYY-MM-DD (default: today)",
+    )
 
     list_parser = subparsers.add_parser("list", help="List all habits")
     list_parser.add_argument(
@@ -612,15 +694,20 @@ def build_parser():
     backup_parser.add_argument(
         "--force", action="store_true",
         help="Overwrite the backup file if it already exists")
+
+    subparsers.add_parser(
+        "sample", help="Add sample habits to explore the commands with")
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    store = HabitStore(args.file)
     try:
+        store = HabitStore(args.file)
         if args.command == "add":
-            habit = store.add(args.name, category=args.category, frequency=args.frequency)
+            habit = store.add(args.name, category=args.category,
+                              frequency=args.frequency,
+                              created_on=args.created_on)
             print(f"Added habit: {habit.name} ({habit.category}, {habit.frequency})")
         elif args.command == "list":
             habits = store.filter_by_category(args.category)
@@ -674,7 +761,16 @@ def main(argv=None):
         elif args.command == "backup":
             written = store.backup(args.output, force=args.force)
             print(f"Backed up {len(store.habits)} habit(s) to {written}.")
-    except ValueError as error:
+        elif args.command == "sample":
+            added = store.seed_sample_data()
+            if added:
+                print(f"Added {len(added)} sample habit(s): "
+                      + ", ".join(habit.name for habit in added) + ".")
+                print("Try: python3 habit_tracker.py list, "
+                      "streaks, due and report.")
+            else:
+                print("Sample habits are already there; nothing added.")
+    except (ValueError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0
