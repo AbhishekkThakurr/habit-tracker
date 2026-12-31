@@ -1,0 +1,8 @@
+# Your habit data and generated files stay local
+habits.json
+habits_export.csv
+habits_backup_*.json
+
+# Python bytecode
+__pycache__/
+*.pyc
