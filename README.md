@@ -29,16 +29,25 @@ no database to set up.
   existing backup unless you pass `--force`)
 - Duplicate habit names are rejected, input is validated
 - Data persists between runs in `habits.json`
+- `sample` command seeds five example habits (with live streaks) so
+  you can explore every command straight away; it never overwrites
+  habits you already have
+- A damaged data file gives a clear error with recovery options
+  instead of a traceback
 
-More features land day by day — see the build plan below.
+Built day by day over one week — see the build plan below.
 
 ## Usage
 
 ```bash
-# Add habits
+# New here? Seed sample habits and explore (safe to run twice)
+python3 habit_tracker.py sample
+
+# Add habits (optionally backdate the day a habit started)
 python3 habit_tracker.py add "Morning workout" --category health
 python3 habit_tracker.py add "Read 20 pages" --category study
 python3 habit_tracker.py add "Weekly review" --category planning --frequency weekly
+python3 habit_tracker.py add "Guitar practice" --category music --created-on 2026-12-01
 
 # Mark a habit done (today, or a past date you forgot to log)
 python3 habit_tracker.py done "Morning workout"
@@ -111,6 +120,9 @@ Due today (2026-12-29):
 
 2 of 3 habit(s) still to do today.
 
+Added 5 sample habit(s): Morning workout, Read 20 pages, Evening walk, Weekly review, Meditate 10 minutes.
+Try: python3 habit_tracker.py list, streaks, due and report.
+
 Exported 3 habit(s) to habits_export.csv.
 Exported 9 history row(s) to history.csv.
 Backed up 3 habit(s) to habits_backup_2026-12-30.json.
@@ -126,8 +138,9 @@ python3 -m unittest discover -s tests -v
 
 ```text
 habit_tracker.py          Core Habit model, JSON store and CLI
-tests/test_habit_tracker.py   Unit tests
+tests/test_habit_tracker.py   54 unit tests (python3 -m unittest discover -s tests)
 habits.json               Your data (created on first add, not committed)
+.gitignore                Keeps data, exports, backups and bytecode local
 ```
 
 ## 7-day build plan
@@ -138,4 +151,4 @@ habits.json               Your data (created on first add, not committed)
 - [x] Day 4: Weekly report — completion rate per habit and overall stats
 - [x] Day 5: "Due today" view and category filter for the list
 - [x] Day 6: Export habits and history to CSV, with a JSON backup command
-- [ ] Day 7: Final polish, sample data, complete README and full test pass
+- [x] Day 7: Final polish, sample data, complete README and full test pass (54 tests)
